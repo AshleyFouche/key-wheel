@@ -123,6 +123,13 @@
           <span class="eyebrow">Songs</span>
           <div class="stepper"><button type="button" id="genMinus" aria-label="Fewer songs">−</button><input id="genN" type="number" inputmode="numeric" min="5" max="80" value="25" aria-label="Number of songs"><button type="button" id="genPlus" aria-label="More songs">+</button></div>
         </div>
+        <div><span class="eyebrow">From</span>
+          <div class="gen-chips" id="genFrom"></div>
+          <div id="genPlBox" hidden>
+            <input id="genPlQ" type="search" placeholder="Find a playlist" aria-label="Find a playlist" autocomplete="off">
+            <div class="gen-pls" id="genPls" role="group" aria-label="Playlists to build from"></div>
+          </div>
+        </div>
         <div><span class="eyebrow">Genres</span><div class="gen-chips" id="genG" role="group" aria-label="Genres for this playlist"></div></div>
         <div><span class="eyebrow">Shape</span><div class="shapes" id="genShapes" role="radiogroup" aria-label="Energy shape"></div><p class="note" id="genHint"></p></div>
         <div class="gen-row">

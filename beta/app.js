@@ -577,10 +577,14 @@
 
   // ---------- generate a playlist ----------
   // Pick genres, how many songs and an energy shape; SetBuilder orders your tracks by key and BPM to fit.
-  const gen = Object.assign({ n: 25, shape: "wave", genres: ["house"], lo: null, hi: null, open: true }, ls.get("kwb.gen", {}));
-  const saveGen = () => ls.set("kwb.gen", { n: gen.n, shape: gen.shape, genres: gen.genres, lo: gen.lo, hi: gen.hi, open: gen.open });
+  const gen = Object.assign({ n: 25, shape: "wave", genres: ["house"], lo: null, hi: null, open: true, pls: [], plOpen: false }, ls.get("kwb.gen", {}));
+  const saveGen = () => ls.set("kwb.gen", { n: gen.n, shape: gen.shape, genres: gen.genres, lo: gen.lo, hi: gen.hi, open: gen.open, pls: gen.pls, plOpen: gen.plOpen });
+  const inPls = t => !gen.pls.length || (t.src || []).some(id => gen.pls.includes(id)) || (t.crates || []).some(id => gen.pls.includes(id));
+  // How many keyed tracks each playlist has (source playlists and ASH//F crate playlists both count).
+  function plCounts() { const c = {}; T.forEach(t => { if (!t.key || !t.tempo) return; new Set([...(t.src || []), ...(t.crates || [])]).forEach(id => c[id] = (c[id] || 0) + 1); }); return c; }
+  const plName = id => PL[id] || (plCache || ls.get("kwb.plCache", []) || []).find(p => p && p.id === id)?.name || "Playlist";
   let genRes = null, genSeed = 1, genTried = [];
-  const genPool = () => T.filter(t => t.key && t.tempo && (!gen.genres.length || (gOf(t.id) && gen.genres.includes(gOf(t.id).f))));
+  const genPool = () => T.filter(t => t.key && t.tempo && inPls(t) && (!gen.genres.length || (gOf(t.id) && gen.genres.includes(gOf(t.id).f))));
   const shapePath = (sh, w, h, pad) => sh.pts.map(([x, y], i) => `${i ? "L" : "M"}${(pad + x * (w - 2 * pad)).toFixed(1)} ${(h - pad - y * (h - 2 * pad)).toFixed(1)}`).join(" ");
   function genSuggestTempo(force) {
     const r = SetBuilder.tempoRange(genPool());
@@ -590,7 +594,20 @@
   function paintGenForm() {
     $("genHead").setAttribute("aria-expanded", gen.open); $("genBody").hidden = !gen.open;
     $("genN").value = gen.n;
-    const c = famCounts(), fams = FlowGenres.FAMILIES.filter(f => (c[f.id] || 0) >= 10);
+    // From: whole library, or chosen playlists.
+    const pc = plCounts();
+    gen.pls = gen.pls.filter(id => pc[id]);
+    $("genFrom").innerHTML = `<button type="button" data-f="all" aria-pressed="${!gen.pls.length}">Whole library</button>` +
+      `<button type="button" data-f="pick" aria-pressed="${!!gen.pls.length}">${gen.pls.length ? (gen.pls.length === 1 ? esc(plName(gen.pls[0])) : gen.pls.length + " playlists") : "Choose playlists"} ${gen.plOpen ? "▴" : "▾"}</button>`;
+    $("genFrom").querySelectorAll("button").forEach(b => b.onclick = () => {
+      if (b.dataset.f === "all") { gen.pls = []; gen.plOpen = false; } else gen.plOpen = !gen.plOpen;
+      genSuggestTempo(true); saveGen(); paintGenForm();
+      if (gen.plOpen) $("genPlQ").focus({ preventScroll: true });
+    });
+    $("genPlBox").hidden = !gen.plOpen;
+    if (gen.plOpen) paintGenPls(pc);
+    const c = {}; T.forEach(t => { if (!inPls(t)) return; const g = gOf(t.id); if (g) c[g.f] = (c[g.f] || 0) + 1; });
+    const fams = FlowGenres.FAMILIES.filter(f => (c[f.id] || 0) >= (gen.pls.length ? 1 : 10));
     gen.genres = gen.genres.filter(g => fams.some(f => f.id === g));
     $("genG").innerHTML = `<button type="button" data-g="" aria-pressed="${!gen.genres.length}">All genres</button>` +
       fams.map(f => `<button type="button" data-g="${f.id}" aria-pressed="${gen.genres.includes(f.id)}"><i style="background:${f.col}"></i>${esc(f.name)} <small>${c[f.id]}</small></button>`).join("");
@@ -606,6 +623,21 @@
     const pool = genPool(), inRange = pool.filter(t => t.tempo >= gen.lo - 4 && t.tempo <= gen.hi + 4).length;
     $("genPool").textContent = `${inRange.toLocaleString()} of your tracks fit these genres and tempos.` + (inRange < gen.n ? " That's fewer than you asked for, so widen the tempo or add a genre." : "");
   }
+  function paintGenPls(pc) {
+    const q = $("genPlQ").value.trim().toLowerCase();
+    const ids = Object.keys(pc).filter(id => pc[id] >= 5 || gen.pls.includes(id))
+      .sort((a, b) => (gen.pls.includes(b) - gen.pls.includes(a)) || pc[b] - pc[a])
+      .filter(id => !q || plName(id).toLowerCase().includes(q));
+    $("genPls").innerHTML = ids.length ? ids.map(id => `<label><input type="checkbox" value="${esc(id)}"${gen.pls.includes(id) ? " checked" : ""}><span>${esc(plName(id))}</span><small>${pc[id]}</small></label>`).join("")
+      : `<p class="note" style="padding:10px">No playlist matches “${esc(q)}”.</p>`;
+    $("genPls").querySelectorAll("input").forEach(i => i.onchange = () => {
+      if (i.checked && !gen.pls.length) gen.genres = [];          // the playlist decides; narrow by genre afterwards if you like
+      gen.pls = i.checked ? [...new Set([...gen.pls, i.value])] : gen.pls.filter(x => x !== i.value);
+      genSuggestTempo(true); saveGen();
+      const keepScroll = $("genPls").scrollTop; paintGenForm(); $("genPls").scrollTop = keepScroll;
+    });
+  }
+  $("genPlQ").oninput = () => paintGenPls(plCounts());
   $("genHead").onclick = () => { gen.open = !gen.open; saveGen(); paintGenForm(); };
   const setN = v => { gen.n = Math.max(5, Math.min(80, Math.round(+v || 25))); saveGen(); paintGenForm(); };
   $("genMinus").onclick = () => setN(gen.n - 5); $("genPlus").onclick = () => setN(gen.n + 5);
@@ -627,7 +659,7 @@
   $("genAgain").onclick = () => runGen(true);
   function genDefaultName() {
     const sh = (SetBuilder.SHAPES.find(s => s.id === gen.shape) || {}).name || "";
-    const g = gen.genres.length ? gen.genres.map(famName).join(" & ") : "Mixed";
+    const g = gen.pls.length === 1 ? plName(gen.pls[0]).replace(/^ASH\/\/F\s*/, "").split(" · ").slice(0, 2).join(" · ") : gen.genres.length ? gen.genres.map(famName).join(" & ") : "Mixed";
     return `ASH//F · ${g} · ${sh} · ${gen.lo}–${gen.hi}`;
   }
   function paintGenChart() {
@@ -685,7 +717,8 @@
     const btn = $("genSave"); btn.disabled = true; st.textContent = "Saving to Spotify…";
     try {
       const sh = (SetBuilder.SHAPES.find(s => s.id === gen.shape) || {}).name || "";
-      const pl = await Spotify.createPlaylist(name, `Built in ASH//FLOW · ${sh} · ${gen.lo}–${gen.hi} BPM · ordered by key and BPM`, ids);
+      const from = gen.pls.length ? " · from " + gen.pls.map(plName).join(", ").slice(0, 120) : "";
+      const pl = await Spotify.createPlaylist(name, `Built in ASH//FLOW · ${sh} · ${gen.lo}–${gen.hi} BPM${from} · ordered by key and BPM`, ids);
       keepPairs(ids); plCache = null;
       st.className = "status ok";
       st.innerHTML = `Saved “${esc(name)}” with ${ids.length} tracks, in this order. <a href="${esc(pl.external_urls?.spotify || "#")}" target="_blank" rel="noopener">Open in Spotify</a>`;
@@ -798,7 +831,7 @@
   // ---------- more ----------
   // ---------- version ----------
   // Bump with each release so it's clear which build the phone is running.
-  const APP_VERSION = "2.55";
+  const APP_VERSION = "2.56";
   $("appVer").textContent = "beta " + APP_VERSION;
 
   // ---------- search the whole Spotify catalogue ----------

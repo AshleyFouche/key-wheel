@@ -579,10 +579,16 @@
   // Pick genres, how many songs and an energy shape; SetBuilder orders your tracks by key and BPM to fit.
   const gen = Object.assign({ n: 25, shape: "wave", genres: ["house"], lo: null, hi: null, open: true, pls: [], plOpen: false }, ls.get("kwb.gen", {}));
   const saveGen = () => ls.set("kwb.gen", { n: gen.n, shape: gen.shape, genres: gen.genres, lo: gen.lo, hi: gen.hi, open: gen.open, pls: gen.pls, plOpen: gen.plOpen });
-  const inPls = t => !gen.pls.length || (t.src || []).some(id => gen.pls.includes(id)) || (t.crates || []).some(id => gen.pls.includes(id));
-  // How many keyed tracks each playlist has (source playlists and ASH//F crate playlists both count).
-  function plCounts() { const c = {}; T.forEach(t => { if (!t.key || !t.tempo) return; new Set([...(t.src || []), ...(t.crates || [])]).forEach(id => c[id] = (c[id] || 0) + 1); }); return c; }
-  const plName = id => PL[id] || (plCache || ls.get("kwb.plCache", []) || []).find(p => p && p.id === id)?.name || "Playlist";
+  // Which playlists a track is in: from your library import, plus any playlist you've opened in the Playlists tab.
+  let plMemo = null, plMemoAt = -1;
+  const plsOf = t => {
+    const pm = ls.get("kwb.plMembers", {}), stamp = JSON.stringify(Object.keys(pm).map(k => pm[k].at));
+    if (plMemoAt !== stamp) { plMemo = new Map(); for (const id in pm) (pm[id].ids || []).forEach(tid => { if (!plMemo.has(tid)) plMemo.set(tid, []); plMemo.get(tid).push(id); }); plMemoAt = stamp; }
+    return new Set([...(t.src || []), ...(t.crates || []), ...(plMemo.get(t.id) || [])]);
+  };
+  const inPls = t => { if (!gen.pls.length) return true; const s = plsOf(t); return gen.pls.some(id => s.has(id)); };
+  function plCounts() { const c = {}; T.forEach(t => { if (!t.key || !t.tempo) return; plsOf(t).forEach(id => c[id] = (c[id] || 0) + 1); }); return c; }
+  const plName = id => PL[id] || ls.get("kwb.plMembers", {})[id]?.name || (plCache || ls.get("kwb.plCache", []) || []).find(p => p && p.id === id)?.name || "Playlist";
   let genRes = null, genSeed = 1, genTried = [];
   const genPool = () => T.filter(t => t.key && t.tempo && inPls(t) && (!gen.genres.length || (gOf(t.id) && gen.genres.includes(gOf(t.id).f))));
   const shapePath = (sh, w, h, pad) => sh.pts.map(([x, y], i) => `${i ? "L" : "M"}${(pad + x * (w - 2 * pad)).toFixed(1)} ${(h - pad - y * (h - 2 * pad)).toFixed(1)}`).join(" ");
@@ -625,7 +631,7 @@
   }
   function paintGenPls(pc) {
     const q = $("genPlQ").value.trim().toLowerCase();
-    const ids = Object.keys(pc).filter(id => pc[id] >= 5 || gen.pls.includes(id))
+    const ids = Object.keys(pc).filter(id => pc[id] >= 2 || gen.pls.includes(id))
       .sort((a, b) => (gen.pls.includes(b) - gen.pls.includes(a)) || pc[b] - pc[a])
       .filter(id => !q || plName(id).toLowerCase().includes(q));
     $("genPls").innerHTML = ids.length ? ids.map(id => `<label><input type="checkbox" value="${esc(id)}"${gen.pls.includes(id) ? " checked" : ""}><span>${esc(plName(id))}</span><small>${pc[id]}</small></label>`).join("")
@@ -774,9 +780,11 @@
     try {
       const tracks = await Spotify.playlistTracks(p.id);
       tracks.forEach(t => noteArt(t.id, t.art));
+      // Remember what's in this playlist, so "Generate a playlist" can build from it.
+      { const pm = ls.get("kwb.plMembers", {}); pm[p.id] = { name: p.name, ids: tracks.map(t => t.id), at: Date.now() }; ls.set("kwb.plMembers", pm); }
       const recs = tracks.map(t => byId.get(t.id) || { id: t.id, title: t.title, artist: t.artist, tempo: 0, key: null });
       const known = recs.filter(r => r.key).length;
-      w.querySelector(".note").textContent = `${tracks.length} tracks · ${known} with a key in your library${known < tracks.length ? ` · ${tracks.length - known} still need one: screenshot this playlist in Spotify's Mix view, send it to Claude, then tap Add keys` : ""}`;
+      w.querySelector(".note").textContent = `${tracks.length} tracks · ${known} with a key in your library${known < tracks.length ? ` · ${tracks.length - known} still need one: tap ⋯ on a track and Add BPM & key, or screenshot this playlist in Spotify's Mix view, send it to Claude, then tap Add keys` : ""}`;
       const acts = document.createElement("div"); acts.className = "crate-actions";
       acts.innerHTML = '<button class="btn" type="button" id="plKeys">Add keys</button><button class="btn ghost" type="button" id="plAll">Add tracks with keys to crate</button><button class="btn ghost" type="button" id="plReorder">Reorder</button>';
       w.appendChild(acts);
@@ -831,7 +839,7 @@
   // ---------- more ----------
   // ---------- version ----------
   // Bump with each release so it's clear which build the phone is running.
-  const APP_VERSION = "2.56";
+  const APP_VERSION = "2.57";
   $("appVer").textContent = "beta " + APP_VERSION;
 
   // ---------- search the whole Spotify catalogue ----------
@@ -1752,12 +1760,14 @@
   function closeMenu() { $("sheet").hidden = true; $("sheetBg").hidden = true; }
   $("sheetBg").onclick = closeMenu;
   function openMenu(t) {
+    { const k = byId.get(t.id); if (k) t = Object.assign({}, t, { key: k.key, tempo: k.tempo }); }   // pick up a BPM/key you've just typed in
     const sh = $("sheet");
     const inCrate = crate.includes(t.id);
     sh.innerHTML = `<div class="grab"></div><div class="sh-t">${esc(t.title)}</div><div class="sh-a">${esc(t.artist)}${t.key ? ` · ${t.key} ${NAMES[t.key]}` : ""}${t.tempo ? ` · ${t.tempo} BPM` : ""}</div>${whereHtml(byId.get(t.id) || t)}${noteHtml(t.id)}
       <button class="item" data-a="play" type="button"><span>${IC.play}</span>Play now</button>
       <button class="item" data-a="queue" type="button"><span>${IC.queue}</span>Add to queue</button>
       <button class="item" data-a="crate" type="button"><span>${IC.crate}</span>${inCrate ? "Remove from crate" : "Add to crate"}</button>
+      <button class="item${t.key && t.tempo ? "" : " want"}" data-a="keybpm" type="button"><span>♯</span>${t.key || t.tempo ? "Edit BPM & key" : "Add BPM & key"}${t.key && t.tempo ? "" : `<small>${!t.key && !t.tempo ? "missing" : !t.key ? "key missing" : "BPM missing"}</small>`}</button>
       <button class="item" data-a="note" type="button"><span>✎</span>${noteOf(t.id) ? "Edit note" : "Add note"}</button>
       <button class="item" data-a="mix" type="button" ${t.key ? "" : "disabled"}><span>${IC.mix}</span>Mix out of this</button>
       <button class="item" data-a="artist" type="button"><span>${IC.artist}</span>Go to artist</button>
@@ -1771,6 +1781,7 @@
     act("crate").onclick = () => { closeMenu(); const inn = toggleCrate(t.id); toast(inn ? "Added to crate" : "Removed from crate"); render(); if (!$("view-crate").hidden) paintCrate(); };
     act("mix").onclick = () => { closeMenu(); setAnchor(t); };
     act("note").onclick = () => editNote(t);
+    act("keybpm").onclick = () => editKeyBpm(t);
     act("like").onclick = () => { closeMenu(); toggleLike("spotify:track:" + t.id, t.title); };
     act("open").onclick = () => { closeMenu(); location.href = "https://open.spotify.com/track/" + t.id; };
     const needSpotify = () => { if (!Spotify.connected()) { toast("Connect Spotify first (top right)"); return false; } return true; };
@@ -2246,6 +2257,50 @@
   let notes = ls.get("kwb.notes", {});
   const noteOf = id => notes[id] || "";
   const noteHtml = id => noteOf(id) ? `<div class="tnote">✎ ${esc(noteOf(id))}</div>` : "";
+  // Type in a track's BPM and key yourself (for tracks a screenshot import missed, or to correct one).
+  const CAMELOT = [...Array.from({ length: 12 }, (_, i) => (i + 1) + "A"), ...Array.from({ length: 12 }, (_, i) => (i + 1) + "B")];
+  function editKeyBpm(t) {
+    const cur = byId.get(t.id) || t, sh = $("sheet");
+    let key = cur.key || null;
+    sh.innerHTML = `<div class="grab"></div><div class="sh-t">BPM & key</div><div class="sh-a">${esc(t.title)} · ${esc(t.artist)}</div>
+      <label class="kb-bpm">BPM <input id="kbBpm" type="number" inputmode="decimal" min="50" max="220" step="1" placeholder="e.g. 124" value="${cur.tempo || ""}"></label>
+      <div class="eyebrow" style="margin-top:4px">Key <span id="kbName" class="kb-name"></span></div>
+      <div class="kb-grid" role="radiogroup" aria-label="Camelot key">${CAMELOT.map(k => `<button type="button" role="radio" data-k="${k}" aria-checked="${k === key}" style="--kc:${col(parseInt(k))}">${k}</button>`).join("")}</div>
+      <p class="note">A keys are minor, B keys are major (the same Camelot numbers as Rekordbox and Mixed In Key).</p>
+      <p class="status err" id="kbErr" role="status"></p>
+      <div class="acts"><button class="btn" type="button" id="kbSave">Save</button><button class="btn ghost" type="button" id="kbCancel">Cancel</button></div>`;
+    sh.hidden = false; $("sheetBg").hidden = false;
+    const paintKey = () => { sh.querySelectorAll(".kb-grid button").forEach(b => b.setAttribute("aria-checked", b.dataset.k === key)); $("kbName").textContent = key ? `· ${key} · ${NAMES[key]}` : "· tap one"; };
+    sh.querySelectorAll(".kb-grid button").forEach(b => b.onclick = () => { key = key === b.dataset.k ? null : b.dataset.k; paintKey(); });
+    paintKey();
+    if (!cur.tempo) setTimeout(() => $("kbBpm").focus(), 60);
+    $("kbBpm").oninput = () => { $("kbErr").textContent = ""; };
+    $("kbCancel").onclick = () => closeMenu();
+    $("kbSave").onclick = async () => {
+      const raw = $("kbBpm").value.trim(), bpm = raw ? Math.round(parseFloat(raw)) : 0;
+      if (raw && !(bpm >= 50 && bpm <= 220)) { $("kbErr").textContent = "BPM should be between 50 and 220."; return; }
+      if (!bpm && !key) { $("kbErr").textContent = "Add a BPM, a key, or both."; return; }
+      const extra = ls.get("kwb.extra", []), i = extra.findIndex(a => a[0] === t.id);
+      const fromPl = !$("view-playlists").hidden && lastPlaylist ? [lastPlaylist.id] : [];
+      const src = [...new Set([...(cur.src || []), ...fromPl])];
+      const rec = [t.id, cur.title || t.title || "", cur.artist || t.artist || "", bpm || 0, key || "", cur.crate || "", cur.euph ? 1 : 0, cur.house ? 1 : 0, src, cur.crates || []];
+      if (i >= 0) extra[i] = rec; else extra.push(rec);
+      ls.set("kwb.extra", extra);
+      await loadLibrary(); crateOptions(); render(); paintMore();
+      // Update this track wherever it's on screen, without reloading the playlist.
+      const nr = byId.get(t.id) || Object.assign({}, cur, { tempo: bpm, key });
+      document.querySelectorAll(`.row[data-tid="${CSS.escape(t.id)}"]`).forEach(row => {
+        const m = row.querySelector(".meta"); if (m) m.innerHTML = `<span class="bpm">${nr.tempo || "–"}</span>${nr.key ? `<span class="key" style="background:${col(parseInt(nr.key))}">${nr.key}</span>` : `<span class="key none">?</span>`}`;
+        row._track = nr;
+      });
+      if (!$("view-playlists").hidden) {
+        const nt = document.querySelector("#plWrap .note"), rows = [...document.querySelectorAll("#plWrap .row[data-tid]")];
+        if (nt && rows.length) { const known = rows.filter(r => byId.get(r.dataset.tid)?.key).length, total = rows.length;
+          nt.textContent = `${total} tracks · ${known} with a key in your library${known < total ? ` · ${total - known} still need one: tap ⋯ on a track and Add BPM & key, or screenshot this playlist in Spotify's Mix view, send it to Claude, then tap Add keys` : ""}`; }
+      }
+      closeMenu(); toast(`Saved ${t.title}: ${[bpm ? bpm + " BPM" : "", key || ""].filter(Boolean).join(" · ")}`);
+    };
+  }
   function editNote(t) {
     const sh = $("sheet");
     sh.innerHTML = `<div class="grab"></div><div class="sh-t">Note for ${esc(t.title)}</div><div class="sh-a">Cue points, what it mixes well with, how the crowd took it — anything.</div>

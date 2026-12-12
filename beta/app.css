@@ -673,3 +673,13 @@ html,body{overflow-x:hidden}
 .gen-pls label small{font-family:var(--mono);font-size:11px;color:var(--muted)}
 .gen-pls input{width:18px;height:18px;accent-color:var(--accent)}
 .gen-pls label:has(input:checked){background:var(--raise)}
+
+/* BPM & key editor */
+.item.want{color:var(--warn)}
+.item small{margin-left:auto;font-size:11px;color:var(--warn);font-weight:600;text-transform:uppercase;letter-spacing:.06em}
+.kb-bpm{display:flex;align-items:center;gap:10px;font-size:14px;font-weight:600;margin:6px 0 2px}
+.kb-bpm input{width:100px;padding:10px;border:1px solid var(--line);border-radius:10px;background:var(--bg);font-family:var(--mono);font-size:18px;text-align:center}
+.kb-name{text-transform:none;letter-spacing:0;color:var(--ink);font-weight:600}
+.kb-grid{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin:6px 0 2px}
+.kb-grid button{padding:9px 0;border-radius:9px;border:2px solid transparent;background:color-mix(in srgb,var(--kc) 22%,var(--surface));color:var(--ink);font-family:var(--mono);font-weight:700;font-size:13px;cursor:pointer}
+.kb-grid button[aria-checked="true"]{background:var(--kc);border-color:var(--ink);color:#fff}

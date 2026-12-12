@@ -575,6 +575,128 @@
     } finally { btn.disabled = false; }
   };
 
+  // ---------- generate a playlist ----------
+  // Pick genres, how many songs and an energy shape; SetBuilder orders your tracks by key and BPM to fit.
+  const gen = Object.assign({ n: 25, shape: "wave", genres: ["house"], lo: null, hi: null, open: true }, ls.get("kwb.gen", {}));
+  const saveGen = () => ls.set("kwb.gen", { n: gen.n, shape: gen.shape, genres: gen.genres, lo: gen.lo, hi: gen.hi, open: gen.open });
+  let genRes = null, genSeed = 1, genTried = [];
+  const genPool = () => T.filter(t => t.key && t.tempo && (!gen.genres.length || (gOf(t.id) && gen.genres.includes(gOf(t.id).f))));
+  const shapePath = (sh, w, h, pad) => sh.pts.map(([x, y], i) => `${i ? "L" : "M"}${(pad + x * (w - 2 * pad)).toFixed(1)} ${(h - pad - y * (h - 2 * pad)).toFixed(1)}`).join(" ");
+  function genSuggestTempo(force) {
+    const r = SetBuilder.tempoRange(genPool());
+    if (force || !gen.lo || !gen.hi) { gen.lo = r.lo; gen.hi = r.hi; }
+    $("genLo").value = gen.lo || ""; $("genHi").value = gen.hi || "";
+  }
+  function paintGenForm() {
+    $("genHead").setAttribute("aria-expanded", gen.open); $("genBody").hidden = !gen.open;
+    $("genN").value = gen.n;
+    const c = famCounts(), fams = FlowGenres.FAMILIES.filter(f => (c[f.id] || 0) >= 10);
+    gen.genres = gen.genres.filter(g => fams.some(f => f.id === g));
+    $("genG").innerHTML = `<button type="button" data-g="" aria-pressed="${!gen.genres.length}">All genres</button>` +
+      fams.map(f => `<button type="button" data-g="${f.id}" aria-pressed="${gen.genres.includes(f.id)}"><i style="background:${f.col}"></i>${esc(f.name)} <small>${c[f.id]}</small></button>`).join("");
+    $("genG").querySelectorAll("button").forEach(b => b.onclick = () => {
+      const g = b.dataset.g;
+      gen.genres = !g ? [] : gen.genres.includes(g) ? gen.genres.filter(x => x !== g) : [...gen.genres, g];
+      genSuggestTempo(true); saveGen(); paintGenForm();
+    });
+    $("genShapes").innerHTML = SetBuilder.SHAPES.map(s => `<button type="button" role="radio" data-s="${s.id}" aria-checked="${gen.shape === s.id}"><svg viewBox="0 0 80 30" preserveAspectRatio="none" aria-hidden="true"><path d="${shapePath(s, 80, 30, 3)}"/></svg>${esc(s.name)}</button>`).join("");
+    $("genShapes").querySelectorAll("button").forEach(b => b.onclick = () => { gen.shape = b.dataset.s; saveGen(); paintGenForm(); });
+    $("genHint").textContent = (SetBuilder.SHAPES.find(s => s.id === gen.shape) || SetBuilder.SHAPES[0]).hint;
+    genSuggestTempo(false);
+    const pool = genPool(), inRange = pool.filter(t => t.tempo >= gen.lo - 4 && t.tempo <= gen.hi + 4).length;
+    $("genPool").textContent = `${inRange.toLocaleString()} of your tracks fit these genres and tempos.` + (inRange < gen.n ? " That's fewer than you asked for, so widen the tempo or add a genre." : "");
+  }
+  $("genHead").onclick = () => { gen.open = !gen.open; saveGen(); paintGenForm(); };
+  const setN = v => { gen.n = Math.max(5, Math.min(80, Math.round(+v || 25))); saveGen(); paintGenForm(); };
+  $("genMinus").onclick = () => setN(gen.n - 5); $("genPlus").onclick = () => setN(gen.n + 5);
+  $("genN").onchange = () => setN($("genN").value);
+  $("genLo").onchange = () => { gen.lo = +$("genLo").value || gen.lo; if (gen.hi <= gen.lo) gen.hi = gen.lo + 1; saveGen(); paintGenForm(); };
+  $("genHi").onchange = () => { gen.hi = +$("genHi").value || gen.hi; if (gen.hi <= gen.lo) gen.lo = gen.hi - 1; saveGen(); paintGenForm(); };
+  const genOpts = () => ({ pool: genPool(), n: gen.n, shape: gen.shape, lo: gen.lo, hi: gen.hi, relations, seed: genSeed, tried: genTried });
+  function runGen(newSeed) {
+    if (!T.length) { toast("Your library is still loading"); return; }
+    if (newSeed) genSeed = (Math.random() * 1e9) | 0;
+    genTried = [];
+    const b = $("genGo"); b.disabled = true; b.textContent = "Building…";
+    setTimeout(() => {                                   // let the button repaint before the work
+      try { genRes = SetBuilder.build(genOpts()); paintGen(true); }
+      finally { b.disabled = false; b.textContent = "Generate"; }
+    }, 30);
+  }
+  $("genGo").onclick = () => runGen(true);
+  $("genAgain").onclick = () => runGen(true);
+  function genDefaultName() {
+    const sh = (SetBuilder.SHAPES.find(s => s.id === gen.shape) || {}).name || "";
+    const g = gen.genres.length ? gen.genres.map(famName).join(" & ") : "Mixed";
+    return `ASH//F · ${g} · ${sh} · ${gen.lo}–${gen.hi}`;
+  }
+  function paintGenChart() {
+    const svg = $("genChart"), tr = genRes.tracks, n = tr.length; if (!n) { svg.innerHTML = ""; return; }
+    const W = Math.max(280, svg.clientWidth || 320), H = 150, L = 34, R = 8, Tp = 8, B = 20;
+    svg.setAttribute("viewBox", `0 0 ${W} ${H}`);
+    const lo = Math.min(genRes.lo, ...tr.map(t => t.tempo)) - 1, hi = Math.max(genRes.hi, ...tr.map(t => t.tempo)) + 1;
+    const x = i => L + (n === 1 ? 0 : i / (n - 1)) * (W - L - R), y = b => Tp + (1 - (b - lo) / (hi - lo)) * (H - Tp - B);
+    const sh = SetBuilder.SHAPES.find(s => s.id === gen.shape) || SetBuilder.SHAPES[0];
+    const target = Array.from({ length: 41 }, (_, k) => { const f = k / 40; return `${k ? "L" : "M"}${(L + f * (W - L - R)).toFixed(1)} ${y(genRes.lo + SetBuilder.shapeAt(sh, f) * (genRes.hi - genRes.lo)).toFixed(1)}`; }).join(" ");
+    const ticks = [genRes.lo, Math.round((genRes.lo + genRes.hi) / 2), genRes.hi];
+    svg.innerHTML =
+      ticks.map(b => `<line x1="${L}" x2="${W - R}" y1="${y(b)}" y2="${y(b)}" stroke="var(--line)" stroke-width="1"/><text x="${L - 6}" y="${y(b) + 4}" text-anchor="end" font-size="10" fill="var(--muted)" font-family="var(--mono)">${b}</text>`).join("") +
+      `<text x="${L}" y="${H - 4}" font-size="10" fill="var(--muted)">Start</text><text x="${W - R}" y="${H - 4}" font-size="10" fill="var(--muted)" text-anchor="end">End · ${n} tracks</text>` +
+      `<path d="${target}" fill="none" stroke="var(--muted)" stroke-width="2" stroke-dasharray="5 4"/>` +
+      `<path d="${tr.map((t, i) => `${i ? "L" : "M"}${x(i).toFixed(1)} ${y(t.tempo).toFixed(1)}`).join(" ")}" fill="none" stroke="var(--ink)" stroke-opacity=".35" stroke-width="1.5"/>` +
+      tr.map((t, i) => `<circle cx="${x(i).toFixed(1)}" cy="${y(t.tempo).toFixed(1)}" r="5" fill="${col(parseInt(t.key))}" stroke="var(--bg)" stroke-width="2"><title>${i + 1}. ${esc(t.title)} · ${t.key} · ${t.tempo} BPM</title></circle>`).join("");
+  }
+  function paintGen(fresh) {
+    $("genOut").hidden = false;
+    const tr = genRes.tracks;
+    if (!tr.length) { $("genCount").textContent = "No tracks fit. Try All genres or a wider tempo."; $("genList").innerHTML = ""; $("genChart").innerHTML = ""; return; }
+    const bpms = tr.map(t => t.tempo), clashes = genRes.steps.filter(s => s && s.move === "any").length;
+    $("genCount").textContent = `${tr.length} tracks · ${Math.min(...bpms)}–${Math.max(...bpms)} BPM · ${clashes ? clashes + " key " + (clashes === 1 ? "clash" : "clashes") : "every step a compatible key"}` +
+      (genRes.short > 0 ? ` · only ${tr.length} fit, ${genRes.short} short` : "") + ". Tap ↻ on a track to swap it.";
+    const list = $("genList"); list.innerHTML = "";
+    tr.forEach((t, i) => {
+      const prev = tr[i - 1], r = rowEl(t, prev ? relations(prev.key) : null, setAnchor, prev);
+      const sw = r.querySelector(".add"); sw.className = "add swap"; sw.textContent = "↻"; sw.setAttribute("aria-label", "Swap for another track that fits here");
+      sw.onclick = () => {
+        genTried.push(t.id);
+        const nx = SetBuilder.swap(genOpts(), genRes, i);
+        if (!nx) { toast("Nothing else fits between its neighbours. Try Regenerate."); return; }
+        genRes = nx; paintGen(false); toast("Swapped in " + nx.tracks[i].title);
+      };
+      list.appendChild(r);
+    });
+    paintGenChart();
+    if (fresh || !$("genName").value) $("genName").value = genDefaultName();
+    $("genStatus").textContent = ""; $("genStatus").className = "status";
+    if (fresh) $("genOut").scrollIntoView({ behavior: "smooth", block: "start" });
+  }
+  $("genToCrate").onclick = () => {
+    if (!genRes || !genRes.tracks.length) return;
+    crate = genRes.tracks.map(t => t.id); saveCrate(); $("crateOrder").checked = false;
+    $("crateName").value = $("genName").value; paintCrate();
+    $("crateList").scrollIntoView({ behavior: "smooth", block: "start" });
+    toast("In your crate. Drag to reorder, then save from there.");
+  };
+  $("genSave").onclick = async () => {
+    const st = $("genStatus"); st.className = "status";
+    if (!genRes || !genRes.tracks.length) return;
+    if (!Spotify.connected()) { st.textContent = "Connect Spotify first (top right)."; st.className = "status err"; return; }
+    const ids = genRes.tracks.map(t => t.id), name = $("genName").value.trim() || genDefaultName();
+    const btn = $("genSave"); btn.disabled = true; st.textContent = "Saving to Spotify…";
+    try {
+      const sh = (SetBuilder.SHAPES.find(s => s.id === gen.shape) || {}).name || "";
+      const pl = await Spotify.createPlaylist(name, `Built in ASH//FLOW · ${sh} · ${gen.lo}–${gen.hi} BPM · ordered by key and BPM`, ids);
+      keepPairs(ids); plCache = null;
+      st.className = "status ok";
+      st.innerHTML = `Saved “${esc(name)}” with ${ids.length} tracks, in this order. <a href="${esc(pl.external_urls?.spotify || "#")}" target="_blank" rel="noopener">Open in Spotify</a>`;
+    } catch (e) {
+      st.className = "status err";
+      st.textContent = e.code === "auth" ? "Spotify sign-in expired. Tap Connect Spotify and try again." : ("Couldn't save: " + e.message);
+      paintSpotifyBtn();
+    } finally { btn.disabled = false; }
+  };
+  document.querySelector('[data-view="crate"]').addEventListener("click", () => setTimeout(() => { paintGenForm(); if (genRes) paintGenChart(); }, 0));
+
   // ---------- playlists ----------
   let plCache = null;
   let plScroll = 0, plLastId = null;
@@ -676,7 +798,7 @@
   // ---------- more ----------
   // ---------- version ----------
   // Bump with each release so it's clear which build the phone is running.
-  const APP_VERSION = "2.54";
+  const APP_VERSION = "2.55";
   $("appVer").textContent = "beta " + APP_VERSION;
 
   // ---------- search the whole Spotify catalogue ----------

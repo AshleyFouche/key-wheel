@@ -116,6 +116,38 @@
 
   <!-- CRATE -->
   <section class="view" id="view-crate" hidden>
+    <div class="gen" id="gen">
+      <button class="gen-head" id="genHead" type="button" aria-expanded="true"><span><b>Generate a playlist</b><small>Pick genres, length and shape. Ashflow orders it by key and BPM.</small></span><i aria-hidden="true">⌄</i></button>
+      <div class="gen-body" id="genBody">
+        <div class="gen-row">
+          <span class="eyebrow">Songs</span>
+          <div class="stepper"><button type="button" id="genMinus" aria-label="Fewer songs">−</button><input id="genN" type="number" inputmode="numeric" min="5" max="80" value="25" aria-label="Number of songs"><button type="button" id="genPlus" aria-label="More songs">+</button></div>
+        </div>
+        <div><span class="eyebrow">Genres</span><div class="gen-chips" id="genG" role="group" aria-label="Genres for this playlist"></div></div>
+        <div><span class="eyebrow">Shape</span><div class="shapes" id="genShapes" role="radiogroup" aria-label="Energy shape"></div><p class="note" id="genHint"></p></div>
+        <div class="gen-row">
+          <span class="eyebrow">Tempo</span>
+          <label class="bpmin">Slow end <input id="genLo" type="number" inputmode="numeric" min="60" max="200"> BPM</label>
+          <label class="bpmin">Peak <input id="genHi" type="number" inputmode="numeric" min="60" max="200"> BPM</label>
+        </div>
+        <p class="note" id="genPool"></p>
+        <button class="btn" id="genGo" type="button">Generate</button>
+        <div id="genOut" hidden>
+          <figure class="gen-chart"><svg id="genChart" role="img" aria-label="Tempo of each track against the shape you picked"></svg>
+            <figcaption><span class="lg-line"></span>Your shape <span class="lg-dot"></span>Tracks, coloured by key</figcaption></figure>
+          <div class="count" id="genCount"></div>
+          <div class="list" id="genList"></div>
+          <div class="crate-actions">
+            <button class="btn ghost" id="genAgain" type="button">↻ Regenerate</button>
+            <button class="btn ghost" id="genToCrate" type="button">Edit in crate</button>
+          </div>
+          <label for="genName">Playlist name</label>
+          <input id="genName" type="text">
+          <button class="btn" id="genSave" type="button">Save to Spotify</button>
+          <p class="status" id="genStatus" role="status"></p>
+        </div>
+      </div>
+    </div>
     <h2>Crate in progress</h2>
     <p class="note">Tap <b>+</b> on tracks to add them. Drag <b>≡</b> to reorder, then save to Spotify.</p>
     <div class="crate-actions">
@@ -376,6 +408,7 @@
 <script src="spotify.js"></script>
 <script src="ocr.js"></script>
 <script src="genres.js"></script>
+<script src="setbuilder.js"></script>
 <script src="app.js"></script>
 </body>
 </html>
